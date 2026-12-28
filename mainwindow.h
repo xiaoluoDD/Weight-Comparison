@@ -74,7 +74,6 @@ private slots:
 
     void onDetectionOkTimerFired();
     void onLongPressTimerFired();  // 长按1号槽位5秒清空
-    void onNewSlotFlashTimerFired();  // PLC 新工件槽位背景闪烁
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -89,7 +88,9 @@ private:
     QMap<QString, QString> m_bindingMap;  // 车型代码 -> 车型名称的映射
     QList<WeightData> m_weightDataList1;  // 表格1的数据
     QList<WeightData> m_weightDataList2;  // 表格2的数据
-    QByteArray m_receiveBuffer;           // TCP 接收缓冲，凑满 432 字节再解析
+    QByteArray m_receiveBuffer;           // TCP 接收缓冲，凑满一帧再解析
+    QString m_orderNumber;               // 同一帧内两车共用
+    QString m_serialNumber;
     PlcProtocol::FirstCarData m_car1Data; // 第一托当前数据（用于双击弹窗）
     PlcProtocol::FirstCarData m_car2Data; // 第二托当前数据（用于双击弹窗）
     QMap<QLabel *, QPair<int, int>> m_slotMap;  // QLabel* -> (carIndex, slotIndex)
@@ -102,10 +103,6 @@ private:
     double m_displayMinWeight = -1;  // 当前显示的最小重量(g)，-1表示未设置
     QTimer *m_longPressTimer = nullptr;  // 长按1号槽位5秒清空
     int m_longPressCarIndex = 0;         // 长按中的托号(1或2)，0表示无
-    QTimer *m_newSlotFlashTimer = nullptr; // PLC 新工件槽位背景闪烁（持续到点击对应托「完成」）
-    int m_newSlotFlashSlot1 = -1;          // 第一托闪烁槽位 0-7，-1 无
-    int m_newSlotFlashSlot2 = -1;          // 第二托闪烁槽位
-    bool m_newSlotFlashHighlight = false;  // 闪烁相位（两托共用）
 
     void updateWeightRangeDisplay();  // 更新最大/最小重量显示
 
@@ -132,11 +129,8 @@ private:
     int vehicleModelToType(const QString &model);  // 车型名称转车型代码
     WeightData firstCarDataToWeightData(const PlcProtocol::FirstCarData &car);
     void updateCarVisualization(int carIndex, const PlcProtocol::FirstCarData &car);  // 正常生产时更新可视化槽位
-    void applySlotDeviationStyle(int carIndex, const QList<double> &weights,
-                                 int flashSlotIndex = -1, bool flashBackgroundOn = false);  // 偏差颜色；可选新槽位背景闪烁
-    void startNewSlotHighlightFlash(int carIndex, int slotIndex);  // PLC 新数据时提醒当前工件槽位
-    void stopNewSlotHighlightFlash(int carIndex);  // 1/2：停止该托闪烁（完成按钮或清空时）
-    void refreshAllVisualizationDeviation();  // 按 PLC 槽位状态刷新红绿显示（不再做重量对比）
+    void applySlotDeviationStyle(int carIndex, const QList<double> &weights);
+    void refreshAllVisualizationDeviation();  // 刷新 PLC 判定色和本车最轻、最重蓝框
     QString formatSlotText(const QString &vehicleModel, double weightKg, const QString &barcode) const;  // 三行纯文本；由 VisualizationSlotLabel 居中绘制、行左对齐
     void setupSlotDoubleClick();  // 为可视化槽位安装双击事件过滤
     void addNgRecord(const QString &vehicleModel, const QString &barcode, double weightG);  // 添加到NG表格并保存(克)

@@ -12,19 +12,19 @@ VisualizationSlotLabel::VisualizationSlotLabel(QWidget *parent)
     setLineWidth(1);
 }
 
-void VisualizationSlotLabel::setFlashHighlight(bool on)
-{
-    if (m_flashHighlight == on)
-        return;
-    m_flashHighlight = on;
-    update();
-}
-
 void VisualizationSlotLabel::setDeviationState(const QString &state)
 {
     if (m_deviationState == state)
         return;
     m_deviationState = state;
+    update();
+}
+
+void VisualizationSlotLabel::setWeightExtreme(bool on)
+{
+    if (m_weightExtreme == on)
+        return;
+    m_weightExtreme = on;
     update();
 }
 
@@ -34,19 +34,7 @@ QColor VisualizationSlotLabel::textColorForState() const
         return Qt::red;
     if (m_deviationState == QStringLiteral("ok"))
         return Qt::darkGreen;
-    if (m_deviationState == QStringLiteral("ok_blue"))
-        return QColor(0, 90, 200); // 右车正常：蓝色
     return palette().color(QPalette::WindowText);
-}
-
-static void drawFlashBorder(QStylePainter &sp, const QWidget *widget)
-{
-    QPen pen(QColor(Qt::darkYellow));
-    pen.setWidth(3);
-    sp.setPen(pen);
-    sp.setBrush(Qt::NoBrush);
-    QRect r = widget->rect().adjusted(2, 2, -3, -3);
-    sp.drawRect(r);
 }
 
 /** 按像素强制折行（条码无空格，必须按字符断行）；预留 2px 避免测宽临界导致不换行却被裁切 */
@@ -114,7 +102,7 @@ static QFont pickFontToFit(const QFont &baseFont, const QString &doc, int conten
 void VisualizationSlotLabel::paintEvent(QPaintEvent *event)
 {
     const QString doc = QLabel::text();
-    if (doc.isEmpty() && !m_flashHighlight) {
+    if (doc.isEmpty()) {
         QLabel::paintEvent(event);
         return;
     }
@@ -130,26 +118,26 @@ void VisualizationSlotLabel::paintEvent(QPaintEvent *event)
     panelOpt.lineWidth = lineWidth();
     sp.drawControl(QStyle::CE_ShapedFrame, panelOpt);
 
-    if (!doc.isEmpty()) {
-        sp.setPen(textColorForState());
+    sp.setPen(textColorForState());
+    const QRect r = contentsRect().adjusted(4, 4, -4, -4);
+    QStringList lines;
+    const QFont drawFont = pickFontToFit(font(), doc, qMax(1, r.width()), qMax(1, r.height()), &lines);
+    sp.setFont(drawFont);
+    const QFontMetrics fm(drawFont);
 
-        const QRect r = contentsRect().adjusted(4, 4, -4, -4);
-        QStringList lines;
-        const QFont drawFont = pickFontToFit(font(), doc, qMax(1, r.width()), qMax(1, r.height()), &lines);
-        sp.setFont(drawFont);
-        const QFontMetrics fm(drawFont);
-
-        const qreal lineH = fm.height();
-        const qreal blockH = lineH * lines.size();
-        // 整块文字在槽位内垂直居中（超高则顶对齐，避免上裁切）；行内左对齐便于读条码
-        qreal y = r.y() + qMax<qreal>(0, (r.height() - blockH) / 2.0);
-        for (const QString &ln : lines) {
-            sp.drawText(QRectF(r.x(), y, r.width(), lineH),
-                        Qt::AlignLeft | Qt::AlignVCenter, ln);
-            y += lineH;
-        }
+    const qreal lineH = fm.height();
+    const qreal blockH = lineH * lines.size();
+    // 整块文字在槽位内垂直居中（超高则顶对齐，避免上裁切）；行内左对齐便于读条码
+    qreal y = r.y() + qMax<qreal>(0, (r.height() - blockH) / 2.0);
+    for (const QString &ln : lines) {
+        sp.drawText(QRectF(r.x(), y, r.width(), lineH),
+                    Qt::AlignLeft | Qt::AlignVCenter, ln);
+        y += lineH;
     }
 
-    if (m_flashHighlight)
-        drawFlashBorder(sp, this);
+    if (m_weightExtreme) {
+        sp.setPen(QPen(QColor(0, 90, 200), 3));
+        sp.setBrush(Qt::NoBrush);
+        sp.drawRect(rect().adjusted(2, 2, -3, -3));
+    }
 }

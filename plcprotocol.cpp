@@ -74,21 +74,30 @@ bool parseFirstCarBlock(const QByteArray &block, FirstCarData &out)
         double wG = wKg * 1000.0;
         out.weights.append(qRound(wG * 10.0) / 10.0);  // 协议kg转g，四舍五入1位小数消除float精度误差
         out.barcodes.append(readBarcode22(block, bo));
-        out.slotStatuses.append(SlotStatusNormal);  // 状态由整帧末尾16个状态字填充
+        out.slotStatuses.append(SlotStatusNormal);  // 状态由偏移 400 起的 16 个状态字填充
     }
     return true;
 }
 
+static QString readIdentifier(const QByteArray &packet, int offset)
+{
+    QByteArray field = packet.mid(offset, IdentifierSize);
+    const auto end = field.indexOf('\0');
+    if (end >= 0)
+        field.truncate(end);
+    return QString::fromLatin1(field).trimmed();
+}
+
 bool parseTwoCarPacket(const QByteArray &packet, TwoCarPacket &out)
 {
-    if (packet.size() < FullPacketSize) return false;
+    if (packet.size() != FullPacketSize) return false;
 
     if (!parseFirstCarBlock(packet.mid(0, CarBlockSize), out.car1))
         return false;
     if (!parseFirstCarBlock(packet.mid(SecondCarBlockOffset, CarBlockSize), out.car2))
         return false;
 
-    // 整帧末尾：2 空字跳过；其后 16 个状态字（大端 Int16）= 左车8 + 右车8
+    // 2 空字跳过；其后 16 个状态字（大端 Int16）= 左车8 + 右车8
     out.car1.slotStatuses.clear();
     out.car2.slotStatuses.clear();
     for (int i = 0; i < SlotStatusPerCar; ++i) {
@@ -99,13 +108,15 @@ bool parseTwoCarPacket(const QByteArray &packet, TwoCarPacket &out)
         out.car1.slotStatuses.append(static_cast<int>(readInt16BE(packet, o1)));
         out.car2.slotStatuses.append(static_cast<int>(readInt16BE(packet, o2)));
     }
+    out.orderNumber = readIdentifier(packet, Offset_OrderNumber);
+    out.serialNumber = readIdentifier(packet, Offset_SerialNumber);
     return true;
 }
 
 QByteArray buildSupplementPacket(int trayIndex, int vehicleType, int supplementQty,
     const QList<double> &weights, const QList<QString> &barcodes)
 {
-    QByteArray packet(FullPacketSize, '\0');
+    QByteArray packet(CommandPacketSize, '\0');
 
     auto fillCarBlock = [&](int blockOffset, int prodMode, int vType, int asmDone,
                            const QList<double> &w, const QList<QString> &b) {
@@ -135,7 +146,7 @@ QByteArray buildSupplementPacket(int trayIndex, int vehicleType, int supplementQ
 
 QByteArray buildDetectionOkPacketTray1(const QList<double> &weights1, const QList<QString> &barcodes1, int vehicleType1)
 {
-    QByteArray packet(FullPacketSize, '\0');
+    QByteArray packet(CommandPacketSize, '\0');
     // car1: productionMode=2(检测ok)，携带第一托物品数据
     writeInt16BE(packet, 0 + Offset_ProductionMode, 2);
     writeInt16BE(packet, 0 + Offset_VehicleType, vehicleType1);
@@ -154,7 +165,7 @@ QByteArray buildDetectionOkPacketTray1(const QList<double> &weights1, const QLis
 QByteArray buildDetectionOkPacketBoth(const QList<double> &weights1, const QList<QString> &barcodes1, int vehicleType1,
     const QList<double> &weights2, const QList<QString> &barcodes2, int vehicleType2)
 {
-    QByteArray packet(FullPacketSize, '\0');
+    QByteArray packet(CommandPacketSize, '\0');
     // car1
     writeInt16BE(packet, 0 + Offset_ProductionMode, 2);
     writeInt16BE(packet, 0 + Offset_VehicleType, vehicleType1);

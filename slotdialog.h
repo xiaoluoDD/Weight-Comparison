@@ -9,8 +9,17 @@ class SlotDialog : public QDialog
     Q_OBJECT
 
 public:
-    explicit SlotDialog(const QString &vehicleModel, double weightG, const QString &barcode,
-                       QWidget *parent = nullptr);
+    struct Details {
+        QString vehicleModel;
+        double weightG = 0;
+        QString barcode;
+        QString qualification;
+        double weightDifferenceG = 0;
+        QString serialNumber;
+        QString orderNumber;
+    };
+
+    explicit SlotDialog(const Details &details, QWidget *parent = nullptr);
 
     bool addToNgRequested() const { return m_addToNgRequested; }
 

@@ -10,11 +10,16 @@
 /**
  * PLC 活连称重数据协议解析
  *
- * 一帧完整报文：432 字节 = 第一车 198 + 第二车 198 + 末尾 18 字（36 字节），无包头
+ * PLC 发往上位机：固定 752 字节，无包头。偏移从 0 开始。
  * - 0~197:     第一车数据（198 字节）
  * - 198~395:   第二车数据（198 字节）
  * - 396~399:   2 个空字（预留，4 字节）
  * - 400~431:   16 个状态字（32 字节，大端 Int16）：左车工件1~8 + 右车工件1~8
+ * - 432~599:   预留
+ * - 600~649:   订单号（50 字节 ASCII，末尾补 0）
+ * - 650~699:   预留
+ * - 700~749:   序列号（50 字节 ASCII，末尾补 0）
+ * - 750~751:   预留
  *
  * 单车数据块布局（198 字节），两车格式一致：
  *
@@ -29,7 +34,7 @@
  *
  * 单车道 = 6 + 8×(4+20) = 6 + 192 = 198 字节
  *
- * 【整帧末尾 18 字 = 36 字节】
+ * 【状态区 18 字 = 36 字节】
  * - 2 空字 + 16 状态字
  * - 状态字：0 = 正常（界面绿色），1 = 异常（界面红色）
  *
@@ -38,8 +43,12 @@
 
 namespace PlcProtocol {
 
-// 一帧完整报文长度（2 车 + 末尾18字，无包头）
-constexpr int FullPacketSize = 432;
+// 接收帧包含两车共用的订单号、序列号。上位机原有下发指令长度不变。
+constexpr int FullPacketSize = 752;
+constexpr int CommandPacketSize = 432;
+constexpr int Offset_OrderNumber = 600;
+constexpr int Offset_SerialNumber = 700;
+constexpr int IdentifierSize = 50;
 
 // 无包头
 constexpr int PacketHeaderSize = 0;
@@ -50,7 +59,7 @@ constexpr int CarBlockSize = 198;
 // 第二车在报文中的起始偏移
 constexpr int SecondCarBlockOffset = CarBlockSize;
 
-// 整帧末尾附加区：2 空字 + 16 状态字 = 18 字 = 36 字节
+// 状态区：2 空字 + 16 状态字 = 18 字 = 36 字节
 constexpr int BytesPerWord = 2;
 constexpr int Offset_TailReserved = 396;   // 2 个空字起始
 constexpr int TailReservedWords = 2;
@@ -59,7 +68,10 @@ constexpr int SlotStatusPerCar = 8;
 constexpr int SlotStatusTotalWords = 16;   // 左车8 + 右车8
 constexpr int TailExtraBytes = (TailReservedWords + SlotStatusTotalWords) * BytesPerWord; // 36
 
-static_assert(FullPacketSize == CarBlockSize * 2 + TailExtraBytes, "packet size mismatch");
+static_assert(CommandPacketSize == CarBlockSize * 2 + TailExtraBytes, "command size mismatch");
+static_assert(Offset_SlotStatus + SlotStatusTotalWords * BytesPerWord <= Offset_OrderNumber);
+static_assert(Offset_OrderNumber + IdentifierSize <= Offset_SerialNumber);
+static_assert(Offset_SerialNumber + IdentifierSize + 2 == FullPacketSize);
 static_assert(Offset_SlotStatus == Offset_TailReserved + TailReservedWords * BytesPerWord, "status offset");
 
 // 单车块内偏移
@@ -120,10 +132,12 @@ struct FirstCarData {
     QList<int> slotStatuses;  // 8 个状态：0正常 1异常
 };
 
-// 解析结果：一帧 432 字节（2 车 + 末尾18字）
+// 两个号码属于整帧，左右车共用。
 struct TwoCarPacket {
     FirstCarData car1;
     FirstCarData car2;
+    QString orderNumber;
+    QString serialNumber;
 };
 
 // 大端读 Int16
@@ -150,7 +164,7 @@ QString readBarcode22(const QByteArray &data, int offset);
 // 解析单车道 198 字节数据块；若长度不足返回 false
 bool parseFirstCarBlock(const QByteArray &block, FirstCarData &out);
 
-// 解析一帧 432 字节（第一车 198 + 第二车 198 + 末尾 2空字 + 16状态字）；若长度不足返回 false
+// 解析一帧 752 字节的 PLC 报文
 bool parseTwoCarPacket(const QByteArray &packet, TwoCarPacket &out);
 
 /**

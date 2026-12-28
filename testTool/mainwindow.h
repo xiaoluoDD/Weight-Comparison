@@ -43,7 +43,7 @@ private:
 
     void setupCarWidgets();
     void updateServerStatus();
-    QByteArray buildPacket();  // 生成 432 字节协议报文
+    QByteArray buildPacket();  // 生成 752 字节协议报文
     void appendLog(const QString &msg);
 };
 

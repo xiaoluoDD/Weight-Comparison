@@ -82,6 +82,30 @@
      </widget>
     </item>
     <item>
+     <layout class="QHBoxLayout" name="identifierLayout">
+      <item>
+       <widget class="QLabel" name="orderNumberLabel">
+        <property name="text"><string>订单号:</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLineEdit" name="orderNumberEdit">
+        <property name="placeholderText"><string>最多 50 个 ASCII 字符</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="serialNumberLabel">
+        <property name="text"><string>序列号:</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLineEdit" name="serialNumberEdit">
+        <property name="placeholderText"><string>最多 50 个 ASCII 字符</string></property>
+       </widget>
+      </item>
+     </layout>
+    </item>
+    <item>
      <widget class="QTabWidget" name="dataTabWidget">
       <property name="currentIndex">
        <number>0</number>
@@ -229,7 +253,7 @@
       <item>
        <widget class="QPushButton" name="sendBtn">
         <property name="text">
-         <string>发送指令 (432 字节)</string>
+         <string>发送指令 (752 字节)</string>
         </property>
         <property name="minimumHeight">
          <number>36</number>

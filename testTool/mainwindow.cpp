@@ -1,5 +1,7 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
+#include "../plcprotocol.h"
+#include <QRegularExpressionValidator>
 #include <QMessageBox>
 #include <QDateTime>
 #include <QDoubleSpinBox>
@@ -10,13 +12,11 @@
 #include <QScrollArea>
 #include <cstring>
 
-// 协议常量（与称重软件 plcprotocol.h 一致，432 字节 = 2×198 + 末尾18字）
 namespace {
-constexpr int CarBlockSize = 198;
-constexpr int FullPacketSize = 432;
-constexpr int BarcodeFieldSize = 20;
-constexpr int BarcodeEffectiveBytes = 20;
-constexpr int SlotStatusPerCar = 8;
+using PlcProtocol::FullPacketSize;
+using PlcProtocol::BarcodeFieldSize;
+using PlcProtocol::BarcodeEffectiveBytes;
+using PlcProtocol::SlotStatusPerCar;
 
 void writeInt16BE(QByteArray &out, qint16 val) {
     out.append(static_cast<char>((val >> 8) & 0xFF));
@@ -54,6 +54,10 @@ MainWindow::MainWindow(QWidget *parent)
     , m_server(new QTcpServer(this))
 {
     ui->setupUi(this);
+    for (auto *edit : {ui->orderNumberEdit, ui->serialNumberEdit}) {
+        edit->setMaxLength(PlcProtocol::IdentifierSize);
+        edit->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[ -~]*")), edit));
+    }
 
     setupCarWidgets();
 
@@ -276,7 +280,7 @@ QByteArray MainWindow::buildPacket()
         ui->car2AssemblyCombo->currentData().toInt(),
         m_car2WeightSpinBox, m_car2BarcodeEdit));
 
-    // 整帧末尾：2 个空字（4 字节）+ 16 个状态字（左车8 + 右车8，大端 Int16）
+    // 状态区：2 个空字（4 字节）+ 16 个状态字（左车8 + 右车8，大端 Int16）
     writeInt16BE(packet, 0);
     writeInt16BE(packet, 0);
     for (int i = 0; i < SlotStatusPerCar; ++i) {
@@ -290,6 +294,15 @@ QByteArray MainWindow::buildPacket()
         writeInt16BE(packet, st);
     }
 
+    if (packet.size() != PlcProtocol::Offset_SlotStatus + PlcProtocol::SlotStatusTotalWords * PlcProtocol::BytesPerWord)
+        return packet;  // 由发送前的长度检查提示基础数据区错误
+    packet.append(QByteArray(FullPacketSize - packet.size(), '\0'));
+    auto writeIdentifier = [&packet](int offset, const QLineEdit *edit) {
+        const QByteArray text = edit->text().trimmed().toLatin1().left(PlcProtocol::IdentifierSize);
+        packet.replace(offset, text.size(), text);
+    };
+    writeIdentifier(PlcProtocol::Offset_OrderNumber, ui->orderNumberEdit);
+    writeIdentifier(PlcProtocol::Offset_SerialNumber, ui->serialNumberEdit);
     return packet;
 }
 

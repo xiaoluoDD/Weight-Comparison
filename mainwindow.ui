@@ -183,7 +183,7 @@
                 <double>60.0</double>
                </property>
                <property name="toolTip">
-                <string>已停用重量对比。槽位颜色由整帧末尾16个状态字决定（先2空字再16状态字，共18字=36字节）：前8字左车、后8字右车；0=绿色正常，1=红色异常。</string>
+                <string>合格判定由 PLC 的 16 个状态字决定（前 8 个为左车，后 8 个为右车）。0 为合格，1 为不合格。蓝框仅标出每车最重和最轻的工件，不影响判定。</string>
                </property>
               </widget>
              </item>
@@ -330,7 +330,44 @@
         <string>称重数据</string>
        </attribute>
        <layout class="QGridLayout" name="gridLayout_weightData">
-        <item row="0" column="0">
+        <item row="0" column="0" colspan="2" alignment="Qt::AlignHCenter">
+         <widget class="QWidget" name="slotLegend" native="true">
+          <property name="font">
+           <font>
+            <pointsize>14</pointsize>
+            <bold>true</bold>
+           </font>
+          </property>
+          <property name="styleSheet">
+           <string notr="true">#legendOk { color: #008000; }
+#legendAlarm { color: #ff0000; }
+#legendExtreme { color: #005ac8; border: 3px solid #005ac8; padding: 1px 10px; }</string>
+          </property>
+          <layout class="QHBoxLayout" name="legendLayout">
+           <property name="spacing"><number>40</number></property>
+           <property name="leftMargin"><number>0</number></property>
+           <property name="topMargin"><number>0</number></property>
+           <property name="rightMargin"><number>0</number></property>
+           <property name="bottomMargin"><number>0</number></property>
+           <item>
+            <widget class="QLabel" name="legendOk">
+             <property name="text"><string>绿字　合格</string></property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QLabel" name="legendAlarm">
+             <property name="text"><string>红字　不合格</string></property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QLabel" name="legendExtreme">
+             <property name="text"><string>蓝框　本车最重和最轻的工件</string></property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item row="1" column="0">
          <widget class="QGroupBox" name="leftTopGroup">
           <property name="title">
            <string>左车可视化</string>
@@ -523,7 +560,7 @@
           </layout>
          </widget>
         </item>
-        <item row="0" column="1">
+        <item row="1" column="1">
          <widget class="QGroupBox" name="leftBottomGroup">
           <property name="title">
            <string>右车可视化</string>
@@ -716,7 +753,7 @@
           </layout>
          </widget>
         </item>
-        <item row="1" column="0" colspan="2">
+        <item row="2" column="0" colspan="2">
          <widget class="QWidget" name="rightWidget">
           <property name="visible">
            <bool>false</bool>

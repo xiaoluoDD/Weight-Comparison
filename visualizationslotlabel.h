@@ -4,7 +4,7 @@
 #include <QLabel>
 #include <QString>
 
-/** 可视化槽位：工业风面板 + 居中多行文字；偏差色与闪烁边框 */
+/** 可视化槽位：居中多行文字、PLC 判定色与重量极值蓝框 */
 class VisualizationSlotLabel : public QLabel
 {
     Q_OBJECT
@@ -12,12 +12,10 @@ class VisualizationSlotLabel : public QLabel
 public:
     explicit VisualizationSlotLabel(QWidget *parent = nullptr);
 
-    void setFlashHighlight(bool on);
-    bool flashHighlight() const { return m_flashHighlight; }
-
-    /** 状态：空、ok(左车绿)、ok_blue(右车蓝)、alarm(红) */
+    /** 状态：空、ok(绿)、alarm(红) */
     void setDeviationState(const QString &state);
     QString deviationState() const { return m_deviationState; }
+    void setWeightExtreme(bool on);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -25,7 +23,7 @@ protected:
 private:
     QColor textColorForState() const;
 
-    bool m_flashHighlight = false;
+    bool m_weightExtreme = false;
     QString m_deviationState;
 };
 

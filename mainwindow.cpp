@@ -137,9 +137,6 @@ static void updateCompactTrayCellAppearance(QTableWidget *table, QTableWidgetIte
     } else if (state == QStringLiteral("ok")) {
         item->setForeground(QBrush(Qt::darkGreen));
         item->setData(Qt::BackgroundRole, QVariant());
-    } else if (state == QStringLiteral("ok_blue")) {
-        item->setForeground(QBrush(QColor(0, 90, 200)));
-        item->setData(Qt::BackgroundRole, QVariant());
     } else {
         item->setData(Qt::ForegroundRole, QVariant());
         item->setData(Qt::BackgroundRole, QVariant());
@@ -236,24 +233,6 @@ static void fillTrayCompactDataCells(QTableWidget *t, const QList<double> &weigh
 // static QSet<int> computeRedSlotsCar1(...);
 // static QSet<int> computeRedSlotsCar2(...);
 
-static bool plcSlotHasPayload(const PlcProtocol::FirstCarData &car, int i)
-{
-    const double w = (i < car.weights.size()) ? car.weights[i] : 0.0;
-    // 与界面一致：重量为 0（或未称重）视为空槽，不参与「新槽位」判断
-    return w > EmptySlotThreshold;
-}
-
-/** PLC 按序累计上报（前序数据保留、每次多一个新工件）：取本次新占用的最大槽位下标 */
-static int findNewlyFilledSlotIndexMax(const PlcProtocol::FirstCarData &prev, const PlcProtocol::FirstCarData &next)
-{
-    int best = -1;
-    for (int i = 0; i < 8; ++i) {
-        if (plcSlotHasPayload(next, i) && !plcSlotHasPayload(prev, i))
-            best = i;
-    }
-    return best;
-}
-
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
@@ -273,10 +252,6 @@ MainWindow::MainWindow(QWidget *parent)
     m_longPressTimer = new QTimer(this);
     m_longPressTimer->setSingleShot(true);
     connect(m_longPressTimer, &QTimer::timeout, this, &MainWindow::onLongPressTimerFired);
-
-    m_newSlotFlashTimer = new QTimer(this);
-    m_newSlotFlashTimer->setInterval(280);
-    connect(m_newSlotFlashTimer, &QTimer::timeout, this, &MainWindow::onNewSlotFlashTimerFired);
 
     // 初始化UI设置
     initializeUI();
@@ -393,8 +368,7 @@ void MainWindow::initializeUI()
     ui->rightWidget->setVisible(false);
     ui->gridLayout_weightData->setColumnStretch(0, 1);
     ui->gridLayout_weightData->setColumnStretch(1, 1);
-    ui->gridLayout_weightData->setRowStretch(0, 1);
-    ui->gridLayout_weightData->setRowStretch(1, 0);
+    ui->gridLayout_weightData->setRowStretch(1, 1);  // 第 0 行为两车共用的图例
     applyTableBarcodeWrapSettings(ui->extraTable1);
     applyTableBarcodeWrapSettings(ui->extraTable2);
     ui->extraTable1->setMaximumHeight(260);
@@ -693,12 +667,7 @@ static bool isAssemblyComplete(const PlcProtocol::FirstCarData &car)
 
 void MainWindow::parseReceivedData(const QByteArray &data)
 {
-    // PLC 每次整帧 432 字节；长度非整帧整数倍则舍弃，避免错位解析
-    if (data.size() % PlcProtocol::FullPacketSize != 0) {
-        Logger::warning(QString("收到长度%1字节，非%2整数倍，已舍弃")
-                            .arg(data.size()).arg(PlcProtocol::FullPacketSize));
-        return;
-    }
+    // TCP 可能拆分或合并报文。只消费完整帧，余下字节留待下一次接收。
     m_receiveBuffer.append(data);
 
     while (m_receiveBuffer.size() >= PlcProtocol::FullPacketSize) {
@@ -718,9 +687,9 @@ void MainWindow::parseReceivedData(const QByteArray &data)
             continue;
         }
 
-        // 不再对比、不应答：每次收到整帧先清空再按包内容重写左右车显示
-        clearCarDataAndVisualization(1);
-        clearCarDataAndVisualization(2);
+        // 整帧覆盖所有槽位和号码，避免先清空再重绘产生空白中间态。
+        m_orderNumber = twoCar.orderNumber;
+        m_serialNumber = twoCar.serialNumber;
 
         updateCarVisualization(1, twoCar.car1);
         appendToCurrentTable(firstCarDataToWeightData(twoCar.car1), 1);
@@ -794,9 +763,6 @@ void MainWindow::updateCarVisualization(int carIndex, const PlcProtocol::FirstCa
     if (carIndex != 1 && carIndex != 2)
         return;
 
-    const PlcProtocol::FirstCarData prev = (carIndex == 1) ? m_car1Data : m_car2Data;
-    const int newFlashSlot = findNewlyFilledSlotIndexMax(prev, car);
-
     if (carIndex == 1)
         m_car1Data = car;
     else
@@ -822,10 +788,8 @@ void MainWindow::updateCarVisualization(int carIndex, const PlcProtocol::FirstCa
         slotLabels[i]->setText(slotText);
         slotLabels[i]->setToolTip(bc.trimmed().isEmpty() ? QString() : bc.trimmed());
     }
-    // 按协议槽位状态着色（0绿/1红），不再做重量对比
-    refreshAllVisualizationDeviation();
-    if (newFlashSlot >= 0)
-        startNewSlotHighlightFlash(carIndex, newFlashSlot);
+    // 红绿判定只取 PLC 状态，单车重量极值另用蓝框提示。
+    applySlotDeviationStyle(carIndex, car.weights);
 }
 
 // ===== 旧重量对比算法（已停用，改由 PLC 槽位状态字节 0/1 着色）=====
@@ -973,19 +937,45 @@ static QString slotDeviationState(int slotIndex, const double w[8], const QSet<i
 }
 #endif // 旧重量对比算法
 
-/** 按 PLC 槽位状态着色：正常左车绿(ok)/右车蓝(ok_blue)，异常红(alarm)；空槽无色 */
-static QString slotStatusState(int carIndex, int slotIndex, const double w[8], const QList<int> &slotStatuses)
+/** 左右车统一使用 PLC 判定色，空槽和未定义的状态不着色。 */
+static QString slotStatusState(int slotIndex, const QList<double> &weights, const QList<int> &slotStatuses)
 {
-    if (slotIndex < 0 || slotIndex >= 8 || w[slotIndex] <= EmptySlotThreshold)
+    if (weights.value(slotIndex) <= EmptySlotThreshold)
         return QString();
-    const int st = (slotIndex < slotStatuses.size()) ? slotStatuses[slotIndex] : PlcProtocol::SlotStatusNormal;
+    const int st = slotStatuses.value(slotIndex, -1);
     if (st == PlcProtocol::SlotStatusAlarm)
         return QStringLiteral("alarm");
-    return (carIndex == 2) ? QStringLiteral("ok_blue") : QStringLiteral("ok");
+    if (st == PlcProtocol::SlotStatusNormal)
+        return QStringLiteral("ok");
+    return QString();
 }
 
-void MainWindow::applySlotDeviationStyle(int carIndex, const QList<double> &weights,
-                                         int flashSlotIndex, bool flashBackgroundOn)
+namespace {
+struct CarWeightRange {
+    int lightest = -1;
+    int heaviest = -1;
+    double differenceG = 0.0;
+};
+
+// 蓝框与详情弹窗共用同一组极值。空槽不参与，并列时取槽号最小的一件。
+CarWeightRange carWeightRange(const QList<double> &weights)
+{
+    CarWeightRange range;
+    for (int i = 0; i < PlcProtocol::SlotStatusPerCar && i < weights.size(); ++i) {
+        if (weights[i] <= EmptySlotThreshold)
+            continue;
+        if (range.lightest < 0 || weights[i] < weights[range.lightest])
+            range.lightest = i;
+        if (range.heaviest < 0 || weights[i] > weights[range.heaviest])
+            range.heaviest = i;
+    }
+    if (range.lightest >= 0)
+        range.differenceG = weights[range.heaviest] - weights[range.lightest];
+    return range;
+}
+} // namespace
+
+void MainWindow::applySlotDeviationStyle(int carIndex, const QList<double> &weights)
 {
     QLabel *slotLabels[8];
     if (carIndex == 1) {
@@ -996,71 +986,21 @@ void MainWindow::applySlotDeviationStyle(int carIndex, const QList<double> &weig
         slotLabels[4] = ui->slot2_5; slotLabels[5] = ui->slot2_6; slotLabels[6] = ui->slot2_7; slotLabels[7] = ui->slot2_8;
     }
 
-    double w[8];
-    for (int i = 0; i < 8; ++i)
-        w[i] = (i < weights.size()) ? weights[i] : 0.0;
-
+    const auto range = carWeightRange(weights);
     const QList<int> &statuses = (carIndex == 1) ? m_car1Data.slotStatuses : m_car2Data.slotStatuses;
 
     for (int i = 0; i < 8; ++i) {
-        const bool flashHere = (flashSlotIndex == i) && flashBackgroundOn;
         if (auto *vsl = qobject_cast<VisualizationSlotLabel *>(slotLabels[i])) {
-            vsl->setFlashHighlight(flashHere);
-            vsl->setDeviationState(slotStatusState(carIndex, i, w, statuses));
+            vsl->setDeviationState(slotStatusState(i, weights, statuses));
+            vsl->setWeightExtreme(range.differenceG > 0 && (i == range.lightest || i == range.heaviest));
         }
     }
 }
 
-void MainWindow::startNewSlotHighlightFlash(int carIndex, int slotIndex)
-{
-    if (slotIndex < 0 || slotIndex > 7 || carIndex < 1 || carIndex > 2)
-        return;
-    if (carIndex == 1)
-        m_newSlotFlashSlot1 = slotIndex;
-    else
-        m_newSlotFlashSlot2 = slotIndex;
-    m_newSlotFlashHighlight = true;
-    applySlotDeviationStyle(1, m_car1Data.weights,
-                            m_newSlotFlashSlot1,
-                            m_newSlotFlashHighlight && m_newSlotFlashSlot1 >= 0);
-    applySlotDeviationStyle(2, m_car2Data.weights,
-                            m_newSlotFlashSlot2,
-                            m_newSlotFlashHighlight && m_newSlotFlashSlot2 >= 0);
-    if (!m_newSlotFlashTimer->isActive())
-        m_newSlotFlashTimer->start();
-}
-
-void MainWindow::stopNewSlotHighlightFlash(int carIndex)
-{
-    if (carIndex == 1)
-        m_newSlotFlashSlot1 = -1;
-    else if (carIndex == 2)
-        m_newSlotFlashSlot2 = -1;
-    else
-        return;
-    if (m_newSlotFlashSlot1 < 0 && m_newSlotFlashSlot2 < 0)
-        m_newSlotFlashTimer->stop();
-}
-
-void MainWindow::onNewSlotFlashTimerFired()
-{
-    m_newSlotFlashHighlight = !m_newSlotFlashHighlight;
-    applySlotDeviationStyle(1, m_car1Data.weights,
-                            m_newSlotFlashSlot1,
-                            m_newSlotFlashHighlight && m_newSlotFlashSlot1 >= 0);
-    applySlotDeviationStyle(2, m_car2Data.weights,
-                            m_newSlotFlashSlot2,
-                            m_newSlotFlashHighlight && m_newSlotFlashSlot2 >= 0);
-}
-
 void MainWindow::refreshAllVisualizationDeviation()
 {
-    applySlotDeviationStyle(1, m_car1Data.weights,
-                            m_newSlotFlashSlot1,
-                            m_newSlotFlashHighlight && m_newSlotFlashSlot1 >= 0);
-    applySlotDeviationStyle(2, m_car2Data.weights,
-                            m_newSlotFlashSlot2,
-                            m_newSlotFlashHighlight && m_newSlotFlashSlot2 >= 0);
+    applySlotDeviationStyle(1, m_car1Data.weights);
+    applySlotDeviationStyle(2, m_car2Data.weights);
 
     // PLC 持续发送，不再自动应答检测OK
     if (m_detectionOkTimer)
@@ -1175,7 +1115,21 @@ void MainWindow::onSlotDoubleClicked(int carIndex, int slotIndex)
     double weightG = (slotIndex < car.weights.size()) ? car.weights[slotIndex] : 0.0;
     QString barcode = (slotIndex < car.barcodes.size()) ? car.barcodes[slotIndex] : QString();
 
-    SlotDialog dlg(vehicleModel, weightG, barcode, this);
+    const int status = car.slotStatuses.value(slotIndex, -1);
+    QString qualification = QStringLiteral("未判定");
+    if (status == PlcProtocol::SlotStatusNormal)
+        qualification = QStringLiteral("合格");
+    else if (status == PlcProtocol::SlotStatusAlarm)
+        qualification = QStringLiteral("不合格");
+    SlotDialog::Details details;
+    details.vehicleModel = vehicleModel;
+    details.weightG = weightG;
+    details.barcode = barcode;
+    details.qualification = qualification;
+    details.weightDifferenceG = carWeightRange(car.weights).differenceG;
+    details.serialNumber = m_serialNumber;
+    details.orderNumber = m_orderNumber;
+    SlotDialog dlg(details, this);
     if (dlg.exec() == QDialog::Accepted && dlg.addToNgRequested()) {
         addNgRecord(vehicleModel, barcode, weightG);
         slotLabels[slotIndex]->setText(QString());
@@ -1471,7 +1425,6 @@ void MainWindow::onSaveDeviationClicked()
 
 void MainWindow::onCompleteCurrent1Clicked()
 {
-    stopNewSlotHighlightFlash(1);
     refreshAllVisualizationDeviation();
     // 第一托完成按钮不做任何操作，等第二托完成
     return;
@@ -1479,8 +1432,6 @@ void MainWindow::onCompleteCurrent1Clicked()
 
 void MainWindow::onCompleteCurrent2Clicked()
 {
-    stopNewSlotHighlightFlash(2);
-
     int totalRows = (trayCompactCurrentTableHasPayload(ui->extraTable1) ? 1 : 0)
         + (trayCompactCurrentTableHasPayload(ui->extraTable2) ? 1 : 0);
     if (totalRows == 0) {
@@ -1498,10 +1449,6 @@ void MainWindow::onCompleteCurrent2Clicked()
 
 void MainWindow::doCompleteAndClearBothTrays()
 {
-    m_newSlotFlashSlot1 = -1;
-    m_newSlotFlashSlot2 = -1;
-    m_newSlotFlashTimer->stop();
-
     int totalRows = (trayCompactCurrentTableHasPayload(ui->extraTable1) ? 1 : 0)
         + (trayCompactCurrentTableHasPayload(ui->extraTable2) ? 1 : 0);
     // 不再写入历史数据库
@@ -1523,11 +1470,11 @@ void MainWindow::doCompleteAndClearBothTrays()
         slots1[i]->setText(QString());
         slots2[i]->setText(QString());
         if (auto *v1 = qobject_cast<VisualizationSlotLabel *>(slots1[i])) {
-            v1->setFlashHighlight(false);
+            v1->setWeightExtreme(false);
             v1->setDeviationState(QString());
         }
         if (auto *v2 = qobject_cast<VisualizationSlotLabel *>(slots2[i])) {
-            v2->setFlashHighlight(false);
+            v2->setWeightExtreme(false);
             v2->setDeviationState(QString());
         }
     }
@@ -1535,6 +1482,8 @@ void MainWindow::doCompleteAndClearBothTrays()
     m_firstTrayOkSent = false;  // 清空后重置，下一轮可再发第一托OK
     m_car1Data = PlcProtocol::FirstCarData();
     m_car2Data = PlcProtocol::FirstCarData();
+    m_orderNumber.clear();
+    m_serialNumber.clear();
     m_displayMaxWeight = -1;
     m_displayMinWeight = -1;
     updateWeightRangeDisplay();
@@ -1718,8 +1667,6 @@ void MainWindow::mergeSupplementIntoCar(int carIndex, const PlcProtocol::FirstCa
 
 void MainWindow::clearCarDataAndVisualization(int carIndex)
 {
-    stopNewSlotHighlightFlash(carIndex);
-
     QLabel *slotLabels[8];
     if (carIndex == 1) {
         slotLabels[0] = ui->slot1_1; slotLabels[1] = ui->slot1_2; slotLabels[2] = ui->slot1_3; slotLabels[3] = ui->slot1_4;
@@ -1731,7 +1678,7 @@ void MainWindow::clearCarDataAndVisualization(int carIndex)
     for (int i = 0; i < 8; ++i) {
         slotLabels[i]->setText(QString());
         if (auto *vsl = qobject_cast<VisualizationSlotLabel *>(slotLabels[i])) {
-            vsl->setFlashHighlight(false);
+            vsl->setWeightExtreme(false);
             vsl->setDeviationState(QString());
         }
     }
@@ -1864,16 +1811,13 @@ void MainWindow::applyCurrentTableDeviationStyle(int carIndex, int row, const QL
     const bool compactTray2 = (carIndex == 2 && table == ui->extraTable2
                                && table->columnCount() >= 9 && table->rowCount() >= 3);
     const QList<int> &statuses = (carIndex == 1) ? m_car1Data.slotStatuses : m_car2Data.slotStatuses;
-    double w[8];
-    for (int i = 0; i < 8; ++i)
-        w[i] = (i < weights.size()) ? weights[i] : 0.0;
 
     if (compactTray1 || compactTray2) {
         for (int i = 0; i < 8; ++i) {
             const int col = trayVisualColForSlotIndex(i);
             QTableWidgetItem *wItem = table->item(2, col);
             const bool hasData = wItem && !wItem->text().trimmed().isEmpty();
-            const QString state = hasData ? slotStatusState(carIndex, i, w, statuses) : QString();
+            const QString state = hasData ? slotStatusState(i, weights, statuses) : QString();
             for (int r = 0; r < 3; ++r) {
                 QTableWidgetItem *cell = table->item(r, col);
                 if (!cell)
@@ -1888,15 +1832,15 @@ void MainWindow::applyCurrentTableDeviationStyle(int carIndex, int row, const QL
 
     if (row < 0 || row >= table->rowCount()) return;
     const QBrush alarmBrush(QColor(QStringLiteral("#ff5c5c")));
-    const QBrush okBrush(carIndex == 2 ? QColor(0, 90, 200) : QColor(Qt::darkGreen));
+    const QBrush okBrush(Qt::darkGreen);
     for (int i = 0; i < 8; ++i) {
         QTableWidgetItem *wItem = table->item(row, 1 + i * 2);
         QTableWidgetItem *bItem = table->item(row, 2 + i * 2);
-        const QString state = slotStatusState(carIndex, i, w, statuses);
+        const QString state = slotStatusState(i, weights, statuses);
         if (state == QStringLiteral("alarm")) {
             if (wItem) wItem->setForeground(alarmBrush);
             if (bItem) bItem->setForeground(alarmBrush);
-        } else if (state == QStringLiteral("ok") || state == QStringLiteral("ok_blue")) {
+        } else if (state == QStringLiteral("ok")) {
             if (wItem) wItem->setForeground(okBrush);
             if (bItem) bItem->setForeground(okBrush);
         } else {
