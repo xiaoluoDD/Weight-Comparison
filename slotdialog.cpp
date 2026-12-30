@@ -4,7 +4,8 @@
 #include <QDialogButtonBox>
 #include <QLabel>
 
-SlotDialog::SlotDialog(const Details &details, QWidget *parent)
+SlotDialog::SlotDialog(const QString &vehicleModel, double weightG, const QString &barcode,
+                       QWidget *parent)
     : QDialog(parent)
 {
     setWindowTitle(QStringLiteral("槽位详情"));
@@ -21,13 +22,9 @@ SlotDialog::SlotDialog(const Details &details, QWidget *parent)
         value->setTextInteractionFlags(Qt::TextSelectableByMouse);
         layout->addRow(name, value);
     };
-    addField(QStringLiteral("车型:"), details.vehicleModel);
-    addField(QStringLiteral("重量 (g):"), QString::number(details.weightG, 'f', 1));
-    addField(QStringLiteral("条码:"), details.barcode);
-    addField(QStringLiteral("合格判定:"), details.qualification);
-    addField(QStringLiteral("本车重量差 (g):"), QString::number(details.weightDifferenceG, 'f', 1));
-    addField(QStringLiteral("序列号:"), details.serialNumber);
-    addField(QStringLiteral("订单号:"), details.orderNumber);
+    addField(QStringLiteral("车型:"), vehicleModel);
+    addField(QStringLiteral("重量 (g):"), QString::number(weightG, 'f', 1));
+    addField(QStringLiteral("条码:"), barcode);
 
     QDialogButtonBox *buttons = new QDialogButtonBox(this);
     QPushButton *addNgBtn = buttons->addButton(QStringLiteral("添加到NG"), QDialogButtonBox::ActionRole);

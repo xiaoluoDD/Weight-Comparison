@@ -183,7 +183,7 @@
                 <double>60.0</double>
                </property>
                <property name="toolTip">
-                <string>合格判定由 PLC 的 16 个状态字决定（前 8 个为左车，后 8 个为右车）。0 为合格，1 为不合格。蓝框仅标出每车最重和最轻的工件，不影响判定。</string>
+                <string>合格判定由 PLC 的 16 个状态字决定（前 8 个为左车，后 8 个为右车）。0 为合格，1 为不合格。蓝框标出两车合计最重和最轻的所有工件，不影响判定。</string>
                </property>
               </widget>
              </item>
@@ -330,42 +330,120 @@
         <string>称重数据</string>
        </attribute>
        <layout class="QGridLayout" name="gridLayout_weightData">
-        <item row="0" column="0" colspan="2" alignment="Qt::AlignHCenter">
-         <widget class="QWidget" name="slotLegend" native="true">
-          <property name="font">
-           <font>
-            <pointsize>14</pointsize>
-            <bold>true</bold>
-           </font>
-          </property>
-          <property name="styleSheet">
-           <string notr="true">#legendOk { color: #008000; }
+        <item row="0" column="0" colspan="2">
+         <layout class="QGridLayout" name="weightHeaderLayout" columnstretch="1,0,1">
+          <property name="horizontalSpacing"><number>12</number></property>
+          <item row="0" column="0">
+           <spacer name="headerLeftSpace">
+            <property name="orientation"><enum>Qt::Horizontal</enum></property>
+            <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+           </spacer>
+          </item>
+          <item row="0" column="1">
+           <widget class="QWidget" name="weightSummary" native="true">
+            <property name="font">
+             <font><pointsize>14</pointsize><bold>true</bold></font>
+            </property>
+            <layout class="QGridLayout" name="summaryLayout">
+             <property name="leftMargin"><number>0</number></property>
+             <property name="topMargin"><number>0</number></property>
+             <property name="rightMargin"><number>0</number></property>
+             <property name="bottomMargin"><number>0</number></property>
+             <property name="horizontalSpacing"><number>6</number></property>
+             <property name="verticalSpacing"><number>6</number></property>
+             <item row="0" column="0" alignment="Qt::AlignRight">
+              <widget class="QLabel" name="orderCaption">
+               <property name="text"><string>订单号：</string></property>
+              </widget>
+             </item>
+             <item row="0" column="1">
+              <widget class="QLabel" name="orderNumberLabel">
+               <property name="text"><string>--</string></property>
+               <property name="textFormat"><enum>Qt::PlainText</enum></property>
+               <property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property>
+              </widget>
+             </item>
+             <item row="0" column="2" rowspan="2">
+              <spacer name="summaryColumnGap">
+               <property name="orientation"><enum>Qt::Horizontal</enum></property>
+               <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
+               <property name="sizeHint" stdset="0"><size><width>24</width><height>0</height></size></property>
+              </spacer>
+             </item>
+             <item row="0" column="3" alignment="Qt::AlignRight">
+              <widget class="QLabel" name="serialCaption">
+               <property name="text"><string>序列号：</string></property>
+              </widget>
+             </item>
+             <item row="0" column="4">
+              <widget class="QLabel" name="serialNumberLabel">
+               <property name="text"><string>--</string></property>
+               <property name="textFormat"><enum>Qt::PlainText</enum></property>
+               <property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property>
+              </widget>
+             </item>
+             <item row="1" column="0">
+              <widget class="QLabel" name="qualificationCaption">
+               <property name="text"><string>合格判定：</string></property>
+              </widget>
+             </item>
+             <item row="1" column="1">
+              <widget class="QLabel" name="qualificationLabel">
+               <property name="font"><font><pointsize>16</pointsize><bold>true</bold></font></property>
+               <property name="text"><string>未判定</string></property>
+              </widget>
+             </item>
+             <item row="1" column="3" alignment="Qt::AlignRight">
+              <widget class="QLabel" name="differenceCaption">
+               <property name="text"><string>重量差：</string></property>
+               <property name="toolTip"><string>左右车共 16 个槽位，重量差为最重工件与最轻工件的重量之差，空槽不参与。</string></property>
+              </widget>
+             </item>
+             <item row="1" column="4">
+              <widget class="QLabel" name="weightDifferenceLabel">
+               <property name="text"><string>--</string></property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+          <item row="0" column="2" alignment="Qt::AlignRight|Qt::AlignTop">
+           <widget class="QWidget" name="slotLegend" native="true">
+            <property name="font">
+             <font><pointsize>12</pointsize><bold>true</bold></font>
+            </property>
+            <property name="styleSheet">
+             <string notr="true">#legendOk { color: #008000; }
 #legendAlarm { color: #ff0000; }
-#legendExtreme { color: #005ac8; border: 3px solid #005ac8; padding: 1px 10px; }</string>
-          </property>
-          <layout class="QHBoxLayout" name="legendLayout">
-           <property name="spacing"><number>40</number></property>
-           <property name="leftMargin"><number>0</number></property>
-           <property name="topMargin"><number>0</number></property>
-           <property name="rightMargin"><number>0</number></property>
-           <property name="bottomMargin"><number>0</number></property>
-           <item>
-            <widget class="QLabel" name="legendOk">
-             <property name="text"><string>绿字　合格</string></property>
-            </widget>
-           </item>
-           <item>
-            <widget class="QLabel" name="legendAlarm">
-             <property name="text"><string>红字　不合格</string></property>
-            </widget>
-           </item>
-           <item>
-            <widget class="QLabel" name="legendExtreme">
-             <property name="text"><string>蓝框　本车最重和最轻的工件</string></property>
-            </widget>
-           </item>
-          </layout>
-         </widget>
+#legendExtreme { color: #005ac8; border: 2px solid #005ac8; padding: 1px 6px; }</string>
+            </property>
+            <layout class="QGridLayout" name="legendLayout">
+             <property name="leftMargin"><number>0</number></property>
+             <property name="topMargin"><number>0</number></property>
+             <property name="rightMargin"><number>0</number></property>
+             <property name="bottomMargin"><number>0</number></property>
+             <property name="horizontalSpacing"><number>16</number></property>
+             <property name="verticalSpacing"><number>4</number></property>
+             <item row="0" column="0" alignment="Qt::AlignHCenter">
+              <widget class="QLabel" name="legendOk">
+               <property name="text"><string>绿字　合格</string></property>
+              </widget>
+             </item>
+             <item row="0" column="1" alignment="Qt::AlignHCenter">
+              <widget class="QLabel" name="legendAlarm">
+               <property name="text"><string>红字　不合格</string></property>
+              </widget>
+             </item>
+             <item row="1" column="0" colspan="2">
+              <widget class="QLabel" name="legendExtreme">
+               <property name="text"><string>蓝框　整组最重和最轻的工件</string></property>
+               <property name="alignment"><set>Qt::AlignCenter</set></property>
+              </widget>
+             </item>
+            </layout>
+           </widget>
+          </item>
+         </layout>
         </item>
         <item row="1" column="0">
          <widget class="QGroupBox" name="leftTopGroup">

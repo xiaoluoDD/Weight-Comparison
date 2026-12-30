@@ -368,7 +368,12 @@ void MainWindow::initializeUI()
     ui->rightWidget->setVisible(false);
     ui->gridLayout_weightData->setColumnStretch(0, 1);
     ui->gridLayout_weightData->setColumnStretch(1, 1);
-    ui->gridLayout_weightData->setRowStretch(1, 1);  // 第 0 行为两车共用的图例
+    ui->gridLayout_weightData->setRowStretch(1, 1);  // 第 0 行为整帧信息及图例
+    // 为常用长度预留空间，装件过程中数值变化时保持各列位置稳定。
+    const QFontMetrics summaryFont = ui->weightSummary->fontMetrics();
+    ui->orderNumberLabel->setMinimumWidth(summaryFont.horizontalAdvance(QStringLiteral("0000000000")));
+    ui->serialNumberLabel->setMinimumWidth(summaryFont.horizontalAdvance(QStringLiteral("000000000000")));
+    updatePacketSummary({});
     applyTableBarcodeWrapSettings(ui->extraTable1);
     applyTableBarcodeWrapSettings(ui->extraTable2);
     ui->extraTable1->setMaximumHeight(260);
@@ -688,14 +693,14 @@ void MainWindow::parseReceivedData(const QByteArray &data)
         }
 
         // 整帧覆盖所有槽位和号码，避免先清空再重绘产生空白中间态。
-        m_orderNumber = twoCar.orderNumber;
-        m_serialNumber = twoCar.serialNumber;
+        updatePacketSummary(twoCar);
 
         updateCarVisualization(1, twoCar.car1);
         appendToCurrentTable(firstCarDataToWeightData(twoCar.car1), 1);
 
         updateCarVisualization(2, twoCar.car2);
         appendToCurrentTable(firstCarDataToWeightData(twoCar.car2), 2);
+        updateSlotStylesAndDifference();
 
         Logger::info(QStringLiteral("已刷新左右车显示（整帧覆盖，无对比/无应答）"));
 
@@ -709,6 +714,37 @@ void MainWindow::parseReceivedData(const QByteArray &data)
         else if (car2Valid && car1Empty) { update 右车 }
         else if (car1Valid && car2Valid) { ... }
         ===== */
+    }
+}
+
+void MainWindow::updatePacketSummary(const PlcProtocol::TwoCarPacket &packet)
+{
+    // 号码最长 50 字节。超长时保留首尾，悬停可查看完整号码。
+    auto setIdentifier = [](QLabel *label, const QString &value) {
+        const QFontMetrics fm = label->fontMetrics();
+        const int limit = fm.horizontalAdvance(QLatin1Char('0')) * 20;
+        label->setText(value.isEmpty() ? QStringLiteral("--") : fm.elidedText(value, Qt::ElideMiddle, limit));
+        label->setToolTip(value.isEmpty() ? QString() : QStringLiteral("<qt>%1</qt>").arg(value.toHtmlEscaped()));
+    };
+    setIdentifier(ui->orderNumberLabel, packet.orderNumber);
+    setIdentifier(ui->serialNumberLabel, packet.serialNumber);
+
+    // 判定以整帧 16 个状态字为准，不按重量过滤空槽，也不等装件完成。
+    const auto &left = packet.car1.slotStatuses;
+    const auto &right = packet.car2.slotStatuses;
+    const bool alarm = left.contains(PlcProtocol::SlotStatusAlarm)
+                       || right.contains(PlcProtocol::SlotStatusAlarm);
+    const bool allNormal = left.count(PlcProtocol::SlotStatusNormal) == PlcProtocol::SlotStatusPerCar
+                           && right.count(PlcProtocol::SlotStatusNormal) == PlcProtocol::SlotStatusPerCar;
+    if (alarm) {
+        ui->qualificationLabel->setText(QStringLiteral("不合格"));
+        ui->qualificationLabel->setStyleSheet(QStringLiteral("color: #ff0000;"));
+    } else if (allNormal) {
+        ui->qualificationLabel->setText(QStringLiteral("合格"));
+        ui->qualificationLabel->setStyleSheet(QStringLiteral("color: #008000;"));
+    } else {
+        ui->qualificationLabel->setText(QStringLiteral("未判定"));
+        ui->qualificationLabel->setStyleSheet(QString());
     }
 }
 
@@ -788,8 +824,6 @@ void MainWindow::updateCarVisualization(int carIndex, const PlcProtocol::FirstCa
         slotLabels[i]->setText(slotText);
         slotLabels[i]->setToolTip(bc.trimmed().isEmpty() ? QString() : bc.trimmed());
     }
-    // 红绿判定只取 PLC 状态，单车重量极值另用蓝框提示。
-    applySlotDeviationStyle(carIndex, car.weights);
 }
 
 // ===== 旧重量对比算法（已停用，改由 PLC 槽位状态字节 0/1 着色）=====
@@ -950,57 +984,42 @@ static QString slotStatusState(int slotIndex, const QList<double> &weights, cons
     return QString();
 }
 
-namespace {
-struct CarWeightRange {
-    int lightest = -1;
-    int heaviest = -1;
-    double differenceG = 0.0;
-};
-
-// 蓝框与详情弹窗共用同一组极值。空槽不参与，并列时取槽号最小的一件。
-CarWeightRange carWeightRange(const QList<double> &weights)
+void MainWindow::updateSlotStylesAndDifference()
 {
-    CarWeightRange range;
-    for (int i = 0; i < PlcProtocol::SlotStatusPerCar && i < weights.size(); ++i) {
-        if (weights[i] <= EmptySlotThreshold)
-            continue;
-        if (range.lightest < 0 || weights[i] < weights[range.lightest])
-            range.lightest = i;
-        if (range.heaviest < 0 || weights[i] > weights[range.heaviest])
-            range.heaviest = i;
-    }
-    if (range.lightest >= 0)
-        range.differenceG = weights[range.heaviest] - weights[range.lightest];
-    return range;
-}
-} // namespace
-
-void MainWindow::applySlotDeviationStyle(int carIndex, const QList<double> &weights)
-{
-    QLabel *slotLabels[8];
-    if (carIndex == 1) {
-        slotLabels[0] = ui->slot1_1; slotLabels[1] = ui->slot1_2; slotLabels[2] = ui->slot1_3; slotLabels[3] = ui->slot1_4;
-        slotLabels[4] = ui->slot1_5; slotLabels[5] = ui->slot1_6; slotLabels[6] = ui->slot1_7; slotLabels[7] = ui->slot1_8;
-    } else {
-        slotLabels[0] = ui->slot2_1; slotLabels[1] = ui->slot2_2; slotLabels[2] = ui->slot2_3; slotLabels[3] = ui->slot2_4;
-        slotLabels[4] = ui->slot2_5; slotLabels[5] = ui->slot2_6; slotLabels[6] = ui->slot2_7; slotLabels[7] = ui->slot2_8;
-    }
-
-    const auto range = carWeightRange(weights);
-    const QList<int> &statuses = (carIndex == 1) ? m_car1Data.slotStatuses : m_car2Data.slotStatuses;
-
-    for (int i = 0; i < 8; ++i) {
-        if (auto *vsl = qobject_cast<VisualizationSlotLabel *>(slotLabels[i])) {
-            vsl->setDeviationState(slotStatusState(i, weights, statuses));
-            vsl->setWeightExtreme(range.differenceG > 0 && (i == range.lightest || i == range.heaviest));
+    // 两车共用整帧的最大、最小重量，空槽不参与，NG 工件也参与。
+    bool hasWeight = false;
+    double lightest = 0.0;
+    double heaviest = 0.0;
+    for (const auto *car : {&m_car1Data, &m_car2Data}) {
+        for (double weight : car->weights) {
+            if (weight <= EmptySlotThreshold)
+                continue;
+            if (!hasWeight || weight < lightest)
+                lightest = weight;
+            if (!hasWeight || weight > heaviest)
+                heaviest = weight;
+            hasWeight = true;
         }
+    }
+    ui->weightDifferenceLabel->setText(hasWeight
+        ? QStringLiteral("%1 g").arg(heaviest - lightest, 0, 'f', 1) : QStringLiteral("--"));
+
+    // PLC 重量已统一到 0.1 g，按重量匹配所有并列极值，红绿仍只看 PLC 状态。
+    for (auto it = m_slotMap.cbegin(); it != m_slotMap.cend(); ++it) {
+        auto *label = qobject_cast<VisualizationSlotLabel *>(it.key());
+        if (!label)
+            continue;
+        const auto &car = it.value().first == 1 ? m_car1Data : m_car2Data;
+        const int i = it.value().second;
+        const double weight = car.weights.value(i);
+        label->setDeviationState(slotStatusState(i, car.weights, car.slotStatuses));
+        label->setWeightExtreme(hasWeight && (weight == lightest || weight == heaviest));
     }
 }
 
 void MainWindow::refreshAllVisualizationDeviation()
 {
-    applySlotDeviationStyle(1, m_car1Data.weights);
-    applySlotDeviationStyle(2, m_car2Data.weights);
+    updateSlotStylesAndDifference();
 
     // PLC 持续发送，不再自动应答检测OK
     if (m_detectionOkTimer)
@@ -1115,21 +1134,7 @@ void MainWindow::onSlotDoubleClicked(int carIndex, int slotIndex)
     double weightG = (slotIndex < car.weights.size()) ? car.weights[slotIndex] : 0.0;
     QString barcode = (slotIndex < car.barcodes.size()) ? car.barcodes[slotIndex] : QString();
 
-    const int status = car.slotStatuses.value(slotIndex, -1);
-    QString qualification = QStringLiteral("未判定");
-    if (status == PlcProtocol::SlotStatusNormal)
-        qualification = QStringLiteral("合格");
-    else if (status == PlcProtocol::SlotStatusAlarm)
-        qualification = QStringLiteral("不合格");
-    SlotDialog::Details details;
-    details.vehicleModel = vehicleModel;
-    details.weightG = weightG;
-    details.barcode = barcode;
-    details.qualification = qualification;
-    details.weightDifferenceG = carWeightRange(car.weights).differenceG;
-    details.serialNumber = m_serialNumber;
-    details.orderNumber = m_orderNumber;
-    SlotDialog dlg(details, this);
+    SlotDialog dlg(vehicleModel, weightG, barcode, this);
     if (dlg.exec() == QDialog::Accepted && dlg.addToNgRequested()) {
         addNgRecord(vehicleModel, barcode, weightG);
         slotLabels[slotIndex]->setText(QString());
@@ -1482,8 +1487,7 @@ void MainWindow::doCompleteAndClearBothTrays()
     m_firstTrayOkSent = false;  // 清空后重置，下一轮可再发第一托OK
     m_car1Data = PlcProtocol::FirstCarData();
     m_car2Data = PlcProtocol::FirstCarData();
-    m_orderNumber.clear();
-    m_serialNumber.clear();
+    updatePacketSummary({});
     m_displayMaxWeight = -1;
     m_displayMinWeight = -1;
     updateWeightRangeDisplay();

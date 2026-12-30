@@ -89,8 +89,6 @@ private:
     QList<WeightData> m_weightDataList1;  // 表格1的数据
     QList<WeightData> m_weightDataList2;  // 表格2的数据
     QByteArray m_receiveBuffer;           // TCP 接收缓冲，凑满一帧再解析
-    QString m_orderNumber;               // 同一帧内两车共用
-    QString m_serialNumber;
     PlcProtocol::FirstCarData m_car1Data; // 第一托当前数据（用于双击弹窗）
     PlcProtocol::FirstCarData m_car2Data; // 第二托当前数据（用于双击弹窗）
     QMap<QLabel *, QPair<int, int>> m_slotMap;  // QLabel* -> (carIndex, slotIndex)
@@ -119,6 +117,7 @@ private:
                                const QList<QString> &barcodes, const QDateTime &recordTime);
     void updateConnectionStatus(bool connected);
     void parseReceivedData(const QByteArray &data);
+    void updatePacketSummary(const PlcProtocol::TwoCarPacket &packet);
     void addWeightData(const WeightData &data, int tableIndex = 1);
     void appendToCurrentTable(const WeightData &data, int carIndex);  // 追加到当前表格（不写入历史）
     WeightData currentTableRowToWeightData(QTableWidget *table, int row);  // 当前表格行转WeightData
@@ -129,8 +128,8 @@ private:
     int vehicleModelToType(const QString &model);  // 车型名称转车型代码
     WeightData firstCarDataToWeightData(const PlcProtocol::FirstCarData &car);
     void updateCarVisualization(int carIndex, const PlcProtocol::FirstCarData &car);  // 正常生产时更新可视化槽位
-    void applySlotDeviationStyle(int carIndex, const QList<double> &weights);
-    void refreshAllVisualizationDeviation();  // 刷新 PLC 判定色和本车最轻、最重蓝框
+    void updateSlotStylesAndDifference();  // 刷新 PLC 判定色、整组极值蓝框和重量差
+    void refreshAllVisualizationDeviation();
     QString formatSlotText(const QString &vehicleModel, double weightKg, const QString &barcode) const;  // 三行纯文本；由 VisualizationSlotLabel 居中绘制、行左对齐
     void setupSlotDoubleClick();  // 为可视化槽位安装双击事件过滤
     void addNgRecord(const QString &vehicleModel, const QString &barcode, double weightG);  // 添加到NG表格并保存(克)
